@@ -386,6 +386,9 @@
   // address is a copy only when the page it copies is listed ("/mobile-app" copies no "/mobile": a page of its own);
   // without them, an app ending of the address's last part is taken for a copy.
   var RE_FOUND_COPY = /^(.+?)[_-](mobile|app|de|ab|copy|old|new|v\d|\d{1,2})$/;
+  // The page a form shows once it is sent, under the form's own page ("/pro-bowl/vote/success"): never a page to
+  // search for. Only as the last part of an address below another page, so "/community/success-stories" stays.
+  var RE_FOUND_DONE = /^\/.+\/(?:success|successful|confirm|confirmation|confirmed|submitted|complete|completed|done)$/;
   var RE_YEAR = /(?:^|[^0-9])(20\d\d)(?![0-9])/g;
 
   // The sitemap's URLs on www.panthers.com, in its order, each once (by urlKey).
@@ -428,6 +431,7 @@
     RE_YEAR.lastIndex = 0;
     while ((y = RE_YEAR.exec(path))) if (+y[1] < season) return "past season (" + y[1] + ")";
     if (RE_FOUND_PRIVATE.test(path)) return "RSVP, survey, form or invited guests' page";
+    if (RE_FOUND_DONE.test(path)) return "a form's confirmation page";
     if (copyOf(path, typeof has === "function" ? has : null)) return "copy of another page";
     return "";
   }
