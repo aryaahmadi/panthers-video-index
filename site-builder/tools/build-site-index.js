@@ -9,7 +9,8 @@
                   the players and coaches its text links to their roster pages (people; see below).
   site-goto.json  the "Go to" rows: the curated pages in src/site-pages.json plus every allowed link in the site's
                   header and footer menus (each with its card: share image and description), the roster, the
-                  coaching staff and the Hall of Honor, and the curated synonyms. ~50 KB (~8 KB compressed); the widget loads it first.
+                  coaching staff and the Hall of Honor, the curated synonyms, and the pages found in the sitemap
+                  (found; see "Pages found in the sitemap" below). ~100 KB (~25 KB compressed); the widget loads it first.
 
   Each section has its own rule:
   - stories, audio: merged into what the file holds. Every run walks the feed from the newest card and stops at
@@ -75,7 +76,7 @@ const SITEMAP_MIN = 300;                  // a sitemap listing fewer pages is a 
 const FOUND_BATCH_MAX = 40;               // more pages new to the sitemap at once: a site change, taken as known
 const FOUND_BUDGET_MS = 60 * 1000;        // reading found pages stops after this (the rest are read next run)
 const COMMON_THUMB = 3;                   // a share image this many pages give is the site's logo, not theirs
-const FOUND_READ_MAX = 120;               // found pages read and kept (newest first): 2x those published, as some name nothing
+const FOUND_READ_MAX = 500;               // found pages read and kept (new ones first; ~250 qualify in Dec 2026), as some name nothing
 const OVERLAP = 5;               // a full walk steps 95 cards at a time, so an item inserted mid-walk is not skipped
 const INCREMENTAL_MAX_PAGES = 10;
 // Pause between requests to panthers.com (ms). tests/site-builder.test.js sets SITE_INDEX_DELAY_MS=0 (its fetch is stubbed).
@@ -352,6 +353,7 @@ function pageCards(pages, curated, reads, season) {
 // The sitemap has no dates, so a page is new when it first appears there. site.json "sitemap" remembers each path:
 // "" for one known before (the first read, or a batch too large to be new pages), else the day it first appeared.
 // Paths stay remembered after they leave the sitemap: one that comes back keeps that day (a known one stays known).
+// Both may be found pages; the day only orders them (new pages first, newest first, then the known ones).
 function sitemapState(v) {
   if (!v || typeof v !== "object" || !v.seen || typeof v.seen !== "object") return null;
   const seen = {}, reads = {};
@@ -367,7 +369,7 @@ function trackSitemap(prev, urls, day) {
   if (!prev) {
     const seen = {};
     for (const p of paths) seen[p] = "";
-    console.log(`  sitemap: first read, its ${paths.length} pages taken as known (pages added from now on are found)`);
+    console.log(`  sitemap: first read, its ${paths.length} pages taken as known (pages added from now on are new)`);
     return { state: { base: day, seen, reads: {} }, fresh: [] };
   }
   const seen = Object.assign({}, prev.seen), fresh = [...new Set(paths.filter((p) => !(p in seen)))];
@@ -378,10 +380,10 @@ function trackSitemap(prev, urls, day) {
   return { state: { base: prev.base, seen, reads: prev.reads }, fresh: batch ? [] : fresh };
 }
 
-// The sitemap pages that may be found pages: new since the first read, not a curated or menu page, not on the
-// curated skip list (a URL, or a section ending in "/"), and passing S.foundSkip; the newest FOUND_READ_MAX (by the
-// day each first appeared, then sitemap order), so the pages read stay bounded however long the job runs. Pages new
-// this run that do not qualify are reported once.
+// The sitemap pages that may be found pages: not a curated or menu page, not on the curated skip list (a URL, or a
+// section ending in "/"), and passing S.foundSkip; new ones first (by the day each first appeared, newest first),
+// then the known ones, each in sitemap order; the first FOUND_READ_MAX, so the pages read stay bounded however long
+// the job runs. Pages new this run that do not qualify are reported once.
 function foundCandidates(urls, state, pages, curated, season, fresh) {
   const listed = new Set(pages.map((p) => S.urlKey(p.url)));
   const skips = (curated.skip || []).map((u) => S.allowedUrl(String(u || ""))).filter(Boolean);
@@ -389,7 +391,7 @@ function foundCandidates(urls, state, pages, curated, season, fresh) {
   const has = (p) => listedPaths.has(p);   // for S.foundSkip's copies: whether the page a copy copies is listed
   for (const url of urls) {
     const path = pathOf(url), day = state.seen[path], k = S.urlKey(url);
-    if (!day) continue;
+    if (typeof day !== "string") continue;
     const why = listed.has(k) ? "a curated or menu page"
       : skips.some((u) => k === S.urlKey(u) || (/\/$/.test(u) && k.indexOf(u) === 0)) ? "on the skip list in src/site-pages.json"
       : S.foundSkip(url, season, has);
@@ -444,10 +446,15 @@ async function readFound(cands, prevReads, due, stopBy) {
   return Object.fromEntries(cands.filter((c) => reads[c.path]).map((c) => [c.path, reads[c.path]]));
 }
 
-// The published found pages, newest first (S.FOUND_MAX): each read that names its page, with its share image
-// unless that is the site's logo (COMMON_THUMB pages give it), else the first image on the page, and the first
-// description of its own (S.pageDesc; the site's default is one COMMON_DESC pages give).
-function foundCards(cands, reads, pageReads, season) {
+// The published found pages, new ones first, newest first, then the known ones (S.FOUND_MAX): each read that names
+// its page with a name that names no past season ("Carolina Panthers 2021 Schedule"), with its share image unless
+// that is the site's logo (COMMON_THUMB pages give it), else the first image on the page, and the first description
+// of its own (S.pageDesc; the site's default is one COMMON_DESC pages give). A known page has no "seen". A page
+// named as a curated or menu page, or as one before it, is a copy ("/gameday/express" of "/schedule/express"; the
+// sitemap lists some pages at two addresses): only the first of a name is kept.
+const nameKey = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+function foundCards(cands, reads, pageReads, season, pages) {
+  const taken = new Set((pages || []).map((p) => nameKey(p.title)));
   const descs = new Map(), thumbs = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   for (const r of Object.values(pageReads).concat(Object.values(reads))) {
     for (const d of new Set(Array.isArray(r.descs) ? r.descs : [])) bump(descs, d);
@@ -457,24 +464,26 @@ function foundCards(cands, reads, pageReads, season) {
   const out = [];
   for (const c of cands) {
     const r = reads[c.path];
-    if (!r || r.skip || typeof r.title !== "string" || !r.title) continue;
+    if (!r || r.skip || typeof r.title !== "string" || !r.title || S.namesPastSeason(r.title, season)) continue;
+    if (taken.has(nameKey(r.title))) continue;
+    taken.add(nameKey(r.title));
     const own = compactThumb(r.thumb), img = compactThumb(r.img);
     const thumb = own && (thumbs.get(r.thumb) || 0) < COMMON_THUMB ? own : img;
     const desc = S.pageDesc(r.descs, common, season);
     const url = typeof r.url === "string" && S.allowedUrl(r.url) === r.url && S.urlKey(r.url) === S.urlKey(c.url) ? r.url : c.url;
-    out.push(Object.assign({ url, title: r.title, aliases: Array.isArray(r.aliases) ? r.aliases : [] },
-      thumb ? { thumb } : {}, desc ? { desc } : {}, { seen: c.seen }));
+    out.push([Object.assign({ url, title: r.title, aliases: Array.isArray(r.aliases) ? r.aliases : [] },
+      thumb ? { thumb } : {}, desc ? { desc } : {}, c.seen ? { seen: c.seen } : {}), c.seen]);
   }
-  return out.sort((a, b) => (a.seen < b.seen ? 1 : a.seen > b.seen ? -1 : 0)).slice(0, S.FOUND_MAX);
+  return out.sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0)).slice(0, S.FOUND_MAX).map((x) => x[0]);
 }
 
 // When the sitemap cannot be read: the found pages published before, less any that no longer qualify.
 function keepFound(prev, pages, curated, season) {
-  const listed = new Set(pages.map((p) => S.urlKey(p.url)));
+  const listed = new Set(pages.map((p) => S.urlKey(p.url))), names = new Set(pages.map((p) => nameKey(p.title)));
   const skips = (curated.skip || []).map((u) => S.allowedUrl(String(u || ""))).filter(Boolean);
   return (Array.isArray(prev) ? prev : []).filter((f) => f && typeof f.url === "string" && !listed.has(S.urlKey(f.url)) &&
     !skips.some((u) => S.urlKey(f.url) === S.urlKey(u) || (/\/$/.test(u) && S.urlKey(f.url).indexOf(u) === 0)) &&
-    !S.foundSkip(f.url, season));
+    !S.foundSkip(f.url, season) && !S.namesPastSeason(f.title, season) && !names.has(nameKey(f.title)));
 }
 
 // ── An item's linked players ────────────────────────────────────────────────────────────────────
@@ -630,13 +639,13 @@ async function main() {
   // A season runs into February. tests/site-builder.test.js sets SITE_INDEX_TODAY to move the date.
   const today = new Date(process.env.SITE_INDEX_TODAY || now), season = today.getUTCFullYear() - (today.getUTCMonth() < 2 ? 1 : 0);
 
-  // Pages new to the sitemap (see trackSitemap), read for their names, then published as found pages.
+  // The sitemap's pages (see trackSitemap and foundCandidates), read for their names, then published as found pages.
   let sitemapNow = sitemapState(site && site.sitemap), found;
   if (sitemap.ok) {
     const t = trackSitemap(sitemapNow, sitemap.value, today.toISOString().slice(0, 10));
     const cands = foundCandidates(sitemap.value, t.state, pages, curated, season, t.fresh);
     t.state.reads = await readFound(cands, t.state.reads || {}, pagesDue, t0 + RUN_LIMIT_MS);
-    found = foundCards(cands, t.state.reads, reads, season);
+    found = foundCards(cands, t.state.reads, reads, season, pages);
     sitemapNow = t.state;
     const fresh = new Set(t.fresh);
     for (const c of cands) {

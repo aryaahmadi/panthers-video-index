@@ -28,7 +28,8 @@
  * The published files (written by tools/build-site-index.js, hourly in the index repo):
  *   site-goto.json  { version: 1, generated, pages: [{ url, title, aliases, related?, thumb?, desc? }], players: [...],
  *                     coaches: [...], legends: [...], quick: [page url], synonyms: [[...]],
- *                     found: [{ url, title, aliases, thumb?, desc?, seen }] (pages new to the sitemap, newest first),
+ *                     found: [{ url, title, aliases, thumb?, desc?, seen? }] (the sitemap's other pages: those new to
+ *                     it newest first, with the day each appeared, then the rest),
  *                     pageReads: { urlKey: { at, thumb?, descs? } } (the builder's own; the widget ignores it) }
  *   site.json       { version: 1, generated, fullAt, stories: [{ slug, title, date, thumb, desc, people? }], audio: [...],
  *                     sitemap: { base, seen: { path: date }, reads: { path: {...} } } (the builder's own) }
@@ -363,11 +364,12 @@
 
   // ── Pages found in the site's sitemap ─────────────────────────────────────────────────────────
   // panthers.com lists its standalone pages (event pages such as /treelighting2026, promotions, programmes) in
-  // /sitemap.xml with no dates. The builder notes when each URL first appears there; a page that appears after the
-  // first read, passes foundSkip, and whose own text gives it a name (parseFoundPage) is published in
-  // site-goto.json "found" and matched by name only (gotoMatcher). The rules live here so tests and the builder
-  // share them.
-  var FOUND_MAX = 60;              // found pages published (newest first) and read by the widget
+  // /sitemap.xml with no dates. A page there that is not a curated or menu page, passes foundSkip, and whose own text
+  // gives it a name (parseFoundPage) that names no past season (namesPastSeason) is published in site-goto.json
+  // "found": those that appeared after the builder's first read of the sitemap first, newest first, then the pages it
+  // held before ("/community/honeywell-community-innovators"). gotoMatcher matches them by name, or by a word of their
+  // name that few Go-to entries share. The rules live here so tests and the builder share them.
+  var FOUND_MAX = 300;             // found pages published and read by the widget (~170 in December 2026)
   // Sections the search already covers, or that hold no page worth finding: game centers (the schedule links them),
   // the site's own forms (password-protected), the retired stadium site.
   // Partner guest pages (/partnership/: trips, prize pages, RSVPs) and Hall of Fame guests' pages (/legends/) are for
@@ -590,11 +592,15 @@
       var d = PVI.cleanText(str(list[i]));
       if (!d || d.split(" ").length < PAGE_DESC_MIN_WORDS) continue;
       if ((common && common.has && common.has(d)) || RE_SITE_DESC.test(d)) continue;
-      var years = d.match(/\b20\d\d\b/g) || [];
-      if (years.some(function (y) { return +y < season; })) continue;
+      if (namesPastSeason(d, season)) continue;
       return d;
     }
     return "";
+  }
+
+  // Whether a text names a year before `season` ("Carolina Panthers 2021 Schedule", "Pro Bowl Vote 2023").
+  function namesPastSeason(s, season) {
+    return (str(s).match(/\b20\d\d\b/g) || []).some(function (y) { return +y < season; });
   }
 
   // ── An article's linked players ───────────────────────────────────────────────────────────────
@@ -856,8 +862,12 @@
   //   3. a person's name, or a multi-word alias, appears inside a longer query ("jaycee horn injury").
   // Ties keep the data's order (menu order). When an entry and a page above it in the URL tree both match
   // ("/team/hall-of-honor" and "/team/hall-of-honor/sam-mills"), only the more specific one is kept.
-  // A page found in the sitemap (entry.auto) matches by name only (1 and 3, not through the engine), so its long
-  // title cannot put it above the results for any query sharing a word with it ("bank of america stadium").
+  // A page found in the sitemap (entry.auto) never matches through the engine (no typos, prefixes or synonyms): by
+  // name (1 and 3), or as 2 (after the engine's) when every query word is a word of its name and each of
+  // AUTO_WORD_MIN+ letters (one at least) is in the names of at most AUTO_WORD_DF entries ("honeywell" -> "Passing it
+  // Forward, Presented by Honeywell Technologies", "falcons" -> "All-Time Series vs. Falcons"). So a long title
+  // cannot make it a row for a query sharing a common word with it ("bank of america stadium", "tickets").
+  var AUTO_WORD_MIN = 4, AUTO_WORD_DF = 2;
   function gotoMatcher(entries, PVS, opts) {
     opts = opts || {};
     var docs = entries.map(function (e) {
@@ -877,6 +887,18 @@
       (e.jobs || []).forEach(function (a) { list.push({ w: words(PVS, a), alias: true, job: true }); });
       return list;
     });
+    // Per entry, the words of its title and aliases; per word, how many entries' names hold it.
+    var nameWords = names.map(function (list) {
+      var set = new Set();
+      list.forEach(function (n) { if (!n.job) n.w.forEach(function (w) { set.add(w); }); });
+      return set;
+    });
+    var df = new Map();
+    nameWords.forEach(function (set) { set.forEach(function (w) { df.set(w, (df.get(w) || 0) + 1); }); });
+    function autoWords(i, qw) {
+      return qw.every(function (w) { return nameWords[i].has(w) && (w.length < AUTO_WORD_MIN || df.get(w) <= AUTO_WORD_DF); }) &&
+        qw.some(function (w) { return w.length >= AUTO_WORD_MIN; });
+    }
     return function (query) {
       var qw = words(PVS, query || "");
       if (!qw.length) return [];
@@ -893,6 +915,9 @@
             pick(i, 3, qw.length - n.w.length, 0);
           }
         });
+        // After every engine match of the same rank (those count extra words up to 99): "tmac" is Tetairoa McMillan
+        // (a curated nickname) before the promotions that name him.
+        if (e.auto && autoWords(i, qw)) pick(i, 2, 100 + Math.max(0, names[i][0].w.length - qw.length), 0);
       });
       // The engine gets the query without the site-wide words too ("panthers bryse young" -> "bryse young"), or
       // it would require "panthers" of every entry. Extra words count only against a name holding every query word
@@ -971,6 +996,7 @@
     parseFoundPage: parseFoundPage,
     parsePageMeta: parsePageMeta,
     pageDesc: pageDesc,
+    namesPastSeason: namesPastSeason,
     labelCase: labelCase,
     normalizeGoto: normalizeGoto,
     normalizeArchive: normalizeArchive,
