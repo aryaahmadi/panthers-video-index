@@ -1,9 +1,9 @@
 {
-  "source": "aryaahmadi/panthers-search@a75d79ed34b4527c74a36d8b47e8d0a952e12211",
+  "source": "aryaahmadi/panthers-search@79d237ec689f25d825c0921d07b152d3b1eb73fc",
   "files": {
     "tools/build-site-index.js": "a89b82774df9abe2d65085acd2a06876c3e61044e63aadc693e61782e602110b",
     "src/site-index.js": "529d8c1b3020e6cdcf4016b218d61dbd009d5c4bdd42af08e587390a55578dc3",
-    "src/site-pages.json": "69ef4d8e3ccea946daf21c646237d134dd7290ba53857aa99d73f1a3381c7fbb",
+    "src/site-pages.json": "86faaae07d1d2dbba9a89446d3c8716fec4887d210701911f7df7dc19bb259a6",
     "src/photo-index.js": "4f4d8f2c8ba56356c31e9efcfe956e5855949c57c970f3c90248b564f3c82ffb",
     "src/index-normalize.js": "7cb715e18bb2087f48da229927e4dc5afe8570218c325eb8216146d9407afa0f"
   }
